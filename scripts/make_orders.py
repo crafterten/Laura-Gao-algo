@@ -118,18 +118,70 @@ def main():
     # Drop near-zero positions (<$500) to reduce noise
     df = df[df["dollar_target"] >= 500].copy()
 
-    # Fetch current prices
+    # Fetch current prices — LSE first (candles), yfinance fallback
     print(f"Fetching current prices for {df['ticker'].nunique()} tickers...")
     tickers = df["ticker"].unique().tolist()
     prices = {}
+    lse_client = None
+    try:
+        import os
+        from dotenv import load_dotenv
+        from lse import LSE
+        load_dotenv(ROOT / ".env")
+        key = os.getenv("LSE_API_KEY")
+        if key:
+            lse_client = LSE(api_key=key)
+    except Exception as e:
+        print(f"  [lse init fail] {e}")
+
     for t in tickers:
-        try:
-            hist = yf.Ticker(t).history(period="10d", interval="1d", auto_adjust=False)
-            p = float(hist["Close"].iloc[-1]) if not hist.empty else None
-            prices[t] = round(p, 2) if p else None
-        except Exception as e:
-            print(f"  [price fail {t}] {e}")
+        p = None
+        # LSE first
+        if lse_client is not None:
+            try:
+                from datetime import datetime, timedelta
+                start_px = (datetime.utcnow() - timedelta(days=15)).strftime("%Y-%m-%d")
+                bars = lse_client.candles(t, timeframe="1d", start=start_px, limit=50)
+                if bars:
+                    cp = bars[-1].get("close")
+                    if cp is not None:
+                        cp = float(cp)
+                        import math
+                        if not math.isnan(cp) and cp > 0:
+                            p = cp
+            except Exception:
+                pass
+        # yf fallback
+        import math
+        if p is None:
+            try:
+                hist = yf.Ticker(t).history(period="10d", interval="1d", auto_adjust=False)
+                if not hist.empty:
+                    cp = float(hist["Close"].iloc[-1])
+                    if not math.isnan(cp) and cp > 0:
+                        p = cp
+            except Exception as e:
+                print(f"  [yf price fail {t}] {e}")
+        # Cached monthly parquet fallback (last known close from main pipeline fetch)
+        if p is None:
+            cache_px = ROOT / "data" / f"{t}.parquet"
+            if cache_px.exists():
+                try:
+                    cdf = pd.read_parquet(cache_px)
+                    if not cdf.empty:
+                        last_close = float(cdf["close"].dropna().iloc[-1])
+                        if last_close > 0:
+                            p = last_close
+                            print(f"  [cache px {t}] using last cached close")
+                except Exception:
+                    pass
+        import math
+        if p is not None and not math.isnan(p) and p > 0:
+            prices[t] = round(p, 2)
+            print(f"  {t}: ${p:.2f}")
+        else:
             prices[t] = None
+            print(f"  {t}: NO PRICE")
 
     df["current_price"] = df["ticker"].map(prices)
     # Drop tickers with no price (delisted etc)

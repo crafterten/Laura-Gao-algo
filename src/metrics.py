@@ -94,8 +94,114 @@ def max_drawdown(ret: pd.Series) -> pd.Series:
     return (-dd).expanding().max()
 
 
+def _ttm_fcf(fund_tkr: pd.DataFrame) -> pd.DataFrame:
+    """Trailing-12m FCF per filing_date (sum of last 4 quarterly FCFs available at that filing)."""
+    g = fund_tkr.sort_values("filing_date").copy()
+    g["fcf_ttm"] = g["fcf"].rolling(4, min_periods=1).sum()
+    return g
+
+
+def _dcf_equity_value(fcf_ttm: float, g1: float, g_term: float, wacc: float, years: int) -> float:
+    """Two-stage DCF. Stage 1: fcf grows at g1 for `years`. Terminal: Gordon with g_term.
+    Returns equity value (NaN if invalid)."""
+    if fcf_ttm is None or np.isnan(fcf_ttm) or wacc <= g_term or wacc <= 0:
+        return np.nan
+    if fcf_ttm <= 0:
+        # Negative FCF: skip DCF (meaningless)
+        return np.nan
+    pv = 0.0
+    f = fcf_ttm
+    for y in range(1, years + 1):
+        f = f * (1 + g1)
+        pv += f / ((1 + wacc) ** y)
+    terminal_fcf = f * (1 + g_term)
+    terminal_val = terminal_fcf / (wacc - g_term)
+    pv += terminal_val / ((1 + wacc) ** years)
+    return pv
+
+
+def compute_valuation(panel: pd.DataFrame, fund: pd.DataFrame, cfg: dict,
+                      ticker_bucket_map: dict) -> pd.DataFrame:
+    """Compute monthly fcf_yield + dcf_upside per [date, ticker] using point-in-time fundamentals.
+    Returns [date, ticker, fcf_yield, dcf_upside]."""
+    vcfg = cfg.get("valuation", {})
+    wacc_map = vcfg.get("dcf_wacc_by_bucket", {})
+    g_term = vcfg.get("dcf_terminal_growth", 0.025)
+    years = vcfg.get("dcf_projection_years", 10)
+    cap_lo = vcfg.get("dcf_growth_cap_low", -0.05)
+    cap_hi = vcfg.get("dcf_growth_cap_high", 0.25)
+    lookback_q = vcfg.get("dcf_growth_lookback_years", 5) * 4
+
+    out_rows = []
+    panel_dates_by_tkr = panel.groupby("ticker")["date"].apply(lambda s: sorted(s.unique())).to_dict()
+
+    for tkr, fg in fund.groupby("ticker"):
+        pdates = panel_dates_by_tkr.get(tkr, [])
+        if not pdates:
+            continue
+        g = _ttm_fcf(fg).sort_values("filing_date")
+        # per-ticker historical FCF growth (geometric)
+        fcf_series = g["fcf_ttm"].dropna()
+        if len(fcf_series) >= 4:
+            start_val = fcf_series.iloc[-min(lookback_q, len(fcf_series))]
+            end_val = fcf_series.iloc[-1]
+            n_q = min(lookback_q, len(fcf_series)) - 1
+            if start_val > 0 and end_val > 0 and n_q > 0:
+                g1 = (end_val / start_val) ** (4.0 / n_q) - 1.0
+            else:
+                g1 = 0.05
+        else:
+            g1 = 0.05
+        g1 = float(np.clip(g1, cap_lo, cap_hi))
+
+        buckets = ticker_bucket_map.get(tkr, [])
+        # Use primary bucket's WACC (first in list); None = no DCF
+        wacc = None
+        for b in buckets:
+            w = wacc_map.get(b)
+            if w is not None:
+                wacc = float(w)
+                break
+
+        # For each panel date, find latest filing_date <= panel date
+        gi = g.reset_index(drop=True)
+        filings = gi["filing_date"].values
+        for pd_ in pdates:
+            idx = np.searchsorted(filings, np.datetime64(pd.Timestamp(pd_)), side="right") - 1
+            if idx < 0:
+                continue
+            row = gi.iloc[idx]
+            fcf_ttm = row["fcf_ttm"]
+            mcap = row["market_cap"]
+            if mcap is None or mcap <= 0 or pd.isna(fcf_ttm):
+                continue
+            fcf_yield = fcf_ttm / mcap
+            # Sanity clip: FCF yields outside [-30%, 30%] are almost certainly unit mismatches
+            # (e.g. ADRs with TWD/HKD financials vs USD mcap). Set to NaN → median-fill.
+            if abs(fcf_yield) > 0.30:
+                fcf_yield = np.nan
+            dcf_up = np.nan
+            if wacc is not None and not np.isnan(fcf_yield):
+                eq_val = _dcf_equity_value(fcf_ttm, g1, g_term, wacc, years)
+                if not np.isnan(eq_val):
+                    dcf_up = eq_val / mcap - 1.0
+                    # Clip DCF upside to [-95%, 10x]
+                    if dcf_up < -0.95 or dcf_up > 10.0:
+                        dcf_up = np.nan
+            out_rows.append({
+                "date": pd.Timestamp(pd_),
+                "ticker": tkr,
+                "fcf_yield": float(fcf_yield) if not np.isnan(fcf_yield) else np.nan,
+                "dcf_upside": float(dcf_up) if not np.isnan(dcf_up) else np.nan,
+            })
+    return pd.DataFrame(out_rows)
+
+
 def compute_all(panel: pd.DataFrame, ff: pd.DataFrame, target_annual: float = 0.07,
-                vix: pd.DataFrame = None) -> pd.DataFrame:
+                vix: pd.DataFrame = None,
+                fundamentals: pd.DataFrame = None,
+                cfg: dict = None,
+                ticker_bucket_map: dict = None) -> pd.DataFrame:
     """
     Input panel: columns [date, ticker, close, ret].
     Returns metrics panel: [date, ticker, p_target, sortino, alpha, mom, cvar, mdd, vix, vix_pct_60m, fwd_12m_ret].
@@ -121,6 +227,20 @@ def compute_all(panel: pd.DataFrame, ff: pd.DataFrame, target_annual: float = 0.
         m["fwd_12m_ret"] = (1 + r.shift(-1)).rolling(12).apply(np.prod, raw=True).shift(-11) - 1
         rows.append(m.reset_index())
     out = pd.concat(rows, ignore_index=True)
+    # Merge valuation features (ticker-date level, point-in-time filtered)
+    if fundamentals is not None and not fundamentals.empty and cfg is not None and ticker_bucket_map:
+        val = compute_valuation(out[["date", "ticker"]], fundamentals, cfg, ticker_bucket_map)
+        if not val.empty:
+            out = out.merge(val, on=["date", "ticker"], how="left")
+        else:
+            out["fcf_yield"] = np.nan
+            out["dcf_upside"] = np.nan
+    else:
+        out["fcf_yield"] = np.nan
+        out["dcf_upside"] = np.nan
+    # Median-fill per date for bonds/missing (neutral signal)
+    for col in ["fcf_yield", "dcf_upside"]:
+        out[col] = out.groupby("date")[col].transform(lambda s: s.fillna(s.median()))
     # Merge VIX regime (shared across tickers at same date)
     if vix is not None and not vix.empty:
         v = vix.copy()

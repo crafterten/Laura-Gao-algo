@@ -57,5 +57,7 @@ def rank_year(pred: pd.DataFrame, year: int, cfg=None) -> pd.DataFrame:
     ranked["year"] = year
     cols = ["year", "bucket", "ticker", "rank_in_bucket", "weight",
             "pred_combined", "pred_enet", "pred_xgb",
-            "p_target", "sortino", "alpha", "mom", "cvar", "mdd"]
+            "p_target", "sortino", "alpha", "mom", "cvar", "mdd",
+            "fcf_yield", "dcf_upside"]
+    cols = [c for c in cols if c in ranked.columns]
     return ranked[cols].sort_values(["bucket", "rank_in_bucket"]).reset_index(drop=True)

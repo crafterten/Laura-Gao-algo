@@ -194,5 +194,17 @@ portfolio:
   drop_mdd_above: null  # removed per user: no MDD cut
   score_weight_cap: 0.25
 
+valuation:
+  dcf_wacc_by_bucket:
+    tech: 0.10
+    consumer_disc: 0.09
+    media: 0.09
+    bonds: null  # no DCF
+  dcf_terminal_growth: 0.025
+  dcf_projection_years: 10
+  dcf_growth_cap_low: -0.05
+  dcf_growth_cap_high: 0.25
+  dcf_growth_lookback_years: 5
+
 output_dir: outputs
 data_dir: data

@@ -100,6 +100,119 @@ def fetch_universe(cfg=None, use_cache: bool = True) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
+def _lse_fundamentals(ticker: str) -> pd.DataFrame | None:
+    """LSE financial_reports → quarterly [filing_date, period_end, fcf, market_cap].
+    Uses metrics report (has freeCashFlowYield + marketCap + freeCashFlowToEquity).
+    Point-in-time via filing_date."""
+    c = _lse_client()
+    if c is None:
+        return None
+    try:
+        reports = c.financial_reports(ticker, limit=5000)
+        if not reports:
+            return None
+        rows = []
+        for r in reports:
+            if r.get("report_type") != "metrics":
+                continue
+            d = r.get("data", {})
+            mcap = d.get("marketCap")
+            fcf = d.get("freeCashFlowToEquity") or d.get("freeCashFlowToFirm")
+            fcf_yield_pre = d.get("freeCashFlowYield")
+            filing = r.get("filing_date") or r.get("accepted_date") or r.get("date")
+            period_end = r.get("date")
+            if mcap is None or fcf is None or filing is None:
+                continue
+            rows.append({
+                "ticker": ticker,
+                "filing_date": pd.to_datetime(filing),
+                "period_end": pd.to_datetime(period_end),
+                "fcf": float(fcf),
+                "market_cap": float(mcap),
+                "fcf_yield_lse": float(fcf_yield_pre) if fcf_yield_pre is not None else None,
+            })
+        if not rows:
+            return None
+        df = pd.DataFrame(rows).sort_values("filing_date").reset_index(drop=True)
+        return df
+    except Exception as e:
+        print(f"  [lse fund fail {ticker}] {str(e)[:80]}")
+        return None
+
+
+def _yf_fundamentals(ticker: str) -> pd.DataFrame | None:
+    """Fallback: yfinance cashflow + shares. Latest snapshot only, no history depth."""
+    try:
+        import yfinance as yf
+        t = yf.Ticker(ticker)
+        cf = t.cashflow
+        info = t.info or {}
+        mcap = info.get("marketCap")
+        if cf is None or cf.empty or mcap is None:
+            return None
+        # Find FCF row
+        fcf_row = None
+        for name in ["Free Cash Flow", "FreeCashFlow"]:
+            if name in cf.index:
+                fcf_row = cf.loc[name]
+                break
+        if fcf_row is None:
+            # derive: OCF - CapEx
+            ocf = cf.loc["Operating Cash Flow"] if "Operating Cash Flow" in cf.index else None
+            capex = cf.loc["Capital Expenditure"] if "Capital Expenditure" in cf.index else None
+            if ocf is None or capex is None:
+                return None
+            fcf_row = ocf + capex  # capex is negative
+        rows = []
+        for date, fcf in fcf_row.items():
+            if pd.isna(fcf):
+                continue
+            d = pd.to_datetime(date)
+            rows.append({
+                "ticker": ticker,
+                "filing_date": d + pd.Timedelta(days=60),  # approx 60d after fiscal close
+                "period_end": d,
+                "fcf": float(fcf),
+                "market_cap": float(mcap),  # only latest; approx
+                "fcf_yield_lse": None,
+            })
+        return pd.DataFrame(rows).sort_values("filing_date").reset_index(drop=True) if rows else None
+    except Exception as e:
+        print(f"  [yf fund fail {ticker}] {str(e)[:80]}")
+        return None
+
+
+def fetch_fundamentals(cfg=None, use_cache: bool = True) -> pd.DataFrame:
+    """Returns long-form fundamentals: [ticker, filing_date, period_end, fcf, market_cap, fcf_yield_lse]."""
+    cfg = cfg or load_config()
+    cache = DATA_DIR / "fundamentals.parquet"
+    if use_cache and cache.exists():
+        return pd.read_parquet(cache)
+    tickers = all_tickers(cfg)
+    frames = []
+    n_lse, n_yf, n_none = 0, 0, 0
+    for i, t in enumerate(tickers):
+        df = _lse_fundamentals(t)
+        if df is None or df.empty:
+            df = _yf_fundamentals(t)
+            if df is not None and not df.empty:
+                n_yf += 1
+        else:
+            n_lse += 1
+        if df is None or df.empty:
+            n_none += 1
+            continue
+        frames.append(df)
+        if (i + 1) % 20 == 0:
+            print(f"  fund [{i+1}/{len(tickers)}] lse={n_lse} yf={n_yf} none={n_none}")
+    print(f"  fund DONE: lse={n_lse} yf={n_yf} none={n_none} (bonds/ETFs expected in none)")
+    if not frames:
+        return pd.DataFrame(columns=["ticker", "filing_date", "period_end", "fcf", "market_cap", "fcf_yield_lse"])
+    out = pd.concat(frames, ignore_index=True)
+    out.to_parquet(cache, index=False)
+    return out
+
+
 def fetch_vix(start: str = "2010-01-01") -> pd.DataFrame:
     """Monthly VIX level + rolling 5y percentile. Via yfinance ^VIX."""
     cache = DATA_DIR / "vix.parquet"

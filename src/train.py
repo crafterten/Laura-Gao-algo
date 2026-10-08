@@ -5,7 +5,7 @@ from sklearn.linear_model import ElasticNetCV
 from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import mean_squared_error
 
-CROSS_FEATURES = ["p_target", "sortino", "alpha", "mom", "cvar", "mdd"]
+CROSS_FEATURES = ["p_target", "sortino", "alpha", "mom", "cvar", "mdd", "fcf_yield", "dcf_upside"]
 # VIX is a time-series regime var, same across tickers at date t.
 # Keep OUT of cross-section z-score (would be zeroed).
 TS_FEATURES = ["vix_pct_60m"]
@@ -47,6 +47,11 @@ def walk_forward(met: pd.DataFrame, test_start_year: int = 2021) -> pd.DataFrame
     met = met.sort_values(["ticker", "date"]).copy()
     met["alpha"] = met.groupby("ticker")["alpha"].ffill()
     met["alpha"] = met["alpha"].fillna(0.0)
+    # ffill valuation per-ticker (quarterly cadence)
+    for c in ["fcf_yield", "dcf_upside"]:
+        if c in met.columns:
+            met[c] = met.groupby("ticker")[c].ffill()
+            met[c] = met[c].fillna(met[c].median())
     # VIX ffill (lag-safe since VIX is shared time-series)
     met["vix_pct_60m"] = met["vix_pct_60m"].ffill().fillna(0.5)
     df = met.dropna(subset=CROSS_FEATURES).copy()
