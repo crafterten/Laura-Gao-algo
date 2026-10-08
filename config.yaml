@@ -1,0 +1,198 @@
+universe:
+  tech:
+    - AAPL
+    - MSFT
+    - NVDA
+    - GOOGL
+    - META
+    - AMZN
+    - AVGO
+    - AMD
+    - ASML
+    - TSM
+    - CRM
+    - NOW
+    - SNOW
+    - ORCL
+    - ADBE
+    - PLTR
+    - QQQ
+    - XLK
+    - SOXX
+    - SMH
+    - MU
+    - LRCX
+    - KLAC
+    - AMAT
+    - INTC
+    - CSCO
+    - MRVL
+    - ARM
+    - ADI
+    - QCOM
+    - TXN
+    - APP
+    - SHOP
+    - PANW
+    - FTNT
+    - CRWD
+    - DDOG
+    - NET
+    - INTU
+    - IBM
+  consumer_disc:
+    - AMZN
+    - HD
+    - NKE
+    - LULU
+    - MCD
+    - SBUX
+    - TJX
+    - LOW
+    - BKNG
+    - CMG
+    - ABNB
+    - TSLA
+    - F
+    - GM
+    - XLY
+    - DUOL
+    - COUR
+    - CHGG
+    - STRA
+    - LRN
+    - LOPE
+    - UDMY
+    - TAL
+    - EDU
+    - ROST
+    - ULTA
+    - DECK
+    - RL
+    - TPR
+    - LVS
+    - WYNN
+    - MGM
+    - DRI
+    - YUM
+    - DPZ
+    - ONON
+    - MAR
+    - HLT
+    - RCL
+    - CCL
+    - EBAY
+    - ETSY
+    - DKS
+    - EL
+  media:
+    - DIS
+    - NFLX
+    - SPOT
+    - RBLX
+    - WBD
+    - PARA
+    - NYT
+    - FOXA
+    - CMCSA
+    - META
+    - GOOGL
+    - XLC
+    - ROKU
+    - TTD
+    - APP
+    - OMC
+    - TTWO
+    - EA
+    - LYV
+    - WMG
+    - CHTR
+    - T
+    - VZ
+    - SIRI
+    - SNAP
+    - MGNI
+    - DV
+    - MTCH
+    - BMBL
+    - Z
+    - PINS
+    - IPG
+  bonds:
+    - TLT
+    - IEF
+    - SHY
+    - AGG
+    - BND
+    - LQD
+    - HYG
+    - TIP
+    - MUB
+    - GOVT
+    - BIL
+    - SGOV
+    - VGIT
+    - VGSH
+    - VGLT
+    - SCHP
+    - VTIP
+    - EMB
+    - PFF
+    - VCIT
+    - VCSH
+    - VCLT
+    - SPTL
+    - SHYG
+    - SLQD
+    - TFLO
+    - FLOT
+    - BKLN
+    - JNK
+
+glide_path_targets:
+  2027: 0.08
+  2028: 0.0771
+  2029: 0.0743
+  2030: 0.0714
+  2031: 0.0686
+  2032: 0.0657
+  2033: 0.0629
+  2034: 0.06
+  2035: 0.0571
+  2036: 0.0543
+  2037: 0.0514
+  2038: 0.0486
+  2039: 0.0457
+  2040: 0.0429
+  2041: 0.04
+
+history:
+  start_date: 2011-01-01
+  cap_years: 15
+  factor_min_months: 60
+
+metrics:
+  sortino_lookback_months: 36
+  mom_long: 12
+  mom_skip: 1
+  cvar_confidence: 0.95
+  mdd_full_history: true
+  p_target_method: parametric  # parametric | empirical
+
+ml:
+  models:
+    - elastic_net
+    - xgboost
+  walk_forward_train_start: 2013
+  walk_forward_test_start: 2021
+  retrain_annually: true
+  feature_zscore_per_month: true
+  include_vix_regime: true
+
+portfolio:
+  cut_rule: bottom_quartile
+  drop_mdd_above: null  # removed per user: no MDD cut
+  score_weight_cap: 0.25
+
+output_dir: outputs
+data_dir: data
