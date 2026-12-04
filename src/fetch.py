@@ -1,4 +1,4 @@
-"""Price + factor data fetching. LSE primary, yfinance fallback, Ken French for factors."""
+"""Price, factor and fundamentals fetching. LSE primary, yfinance fallback, Ken French for factors."""
 import os
 from pathlib import Path
 from datetime import datetime

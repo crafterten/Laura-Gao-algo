@@ -1,4 +1,4 @@
-"""Build 2027 opening orders CSV: $300k allocation, 80/20 equity/bond,
+"""Build 2027 opening orders CSV: $300k, 4 buckets (35/25/20/20), 15 names,
 model weights + values overlay + dedupes."""
 import sys
 from pathlib import Path

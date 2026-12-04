@@ -1,4 +1,4 @@
-"""Six-metric computations. All operate on monthly return series."""
+"""Feature computations (6 risk-return + 2 valuation). Monthly return series + quarterly fundamentals."""
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
@@ -204,7 +204,7 @@ def compute_all(panel: pd.DataFrame, ff: pd.DataFrame, target_annual: float = 0.
                 ticker_bucket_map: dict = None) -> pd.DataFrame:
     """
     Input panel: columns [date, ticker, close, ret].
-    Returns metrics panel: [date, ticker, p_target, sortino, alpha, mom, cvar, mdd, vix, vix_pct_60m, fwd_12m_ret].
+    Returns metrics panel: [date, ticker, p_target, sortino, alpha, mom, cvar, mdd, fcf_yield, dcf_upside, vix, vix_pct_60m, fwd_12m_ret].
     """
     rows = []
     for tkr, g in panel.groupby("ticker"):
